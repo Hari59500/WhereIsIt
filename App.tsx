@@ -2,6 +2,7 @@ import React, {useState} from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  NativeModules,
   StatusBar,
   StyleSheet,
   Text,
@@ -9,45 +10,82 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import {
+  errorCodes,
+  isErrorWithCode,
+  pick,
+  types,
+} from '@react-native-documents/picker';
 
-// Works over USB after running: adb reverse tcp:8000 tcp:8000
-const API = 'http://localhost:8000';
-
+type Page = {file_name: string; page: number; text: string};
 type Result = {file_name: string; page: number; snippet: string};
 
 export default function App() {
   const [query, setQuery] = useState('');
+  const [pages, setPages] = useState<Page[]>([]);
   const [results, setResults] = useState<Result[]>([]);
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('Type a word and tap Search');
+  const [message, setMessage] = useState('Add a PDF to start');
 
-  const search = async () => {
-    const q = query.trim();
-    if (!q) {
-      return;
-    }
-    setLoading(true);
-    setMessage('');
+  const addPdf = async () => {
     try {
-      const response = await fetch(`${API}/search?q=${encodeURIComponent(q)}`);
-      if (!response.ok) {
-        throw new Error('Server error');
-      }
-      const data: Result[] = await response.json();
-      setResults(data);
-      setMessage(data.length ? '' : 'No matches found');
-    } catch {
+      const [file] = await pick({type: [types.pdf]});
+      const name = file.name ?? 'document.pdf';
+      setLoading(true);
       setResults([]);
-      setMessage('Cannot reach the server. Is it running?');
+      setMessage('Reading...');
+
+      const texts: string[] = await NativeModules.PdfText.extract(file.uri);
+      setPages(old => [
+        ...old.filter(p => p.file_name !== name),
+        ...texts.map((text, i) => ({file_name: name, page: i + 1, text})),
+      ]);
+      setMessage(`Added ${name} (${texts.length} pages)`);
+    } catch (error) {
+      if (
+        isErrorWithCode(error) &&
+        error.code === errorCodes.OPERATION_CANCELED
+      ) {
+        return;
+      }
+      setMessage('Could not read this PDF');
     } finally {
       setLoading(false);
     }
+  };
+
+  const search = () => {
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      return;
+    }
+    const found: Result[] = [];
+    for (const p of pages) {
+      const text = p.text.replace(/\s+/g, ' ');
+      const at = text.toLowerCase().indexOf(q);
+      if (at >= 0) {
+        found.push({
+          file_name: p.file_name,
+          page: p.page,
+          snippet: text.slice(Math.max(at - 60, 0), at + q.length + 60),
+        });
+      }
+    }
+    setResults(found);
+    setMessage(found.length ? '' : 'No matches found');
   };
 
   return (
     <View style={styles.screen}>
       <StatusBar barStyle="dark-content" backgroundColor="#fff" />
       <Text style={styles.title}>WhereIsIt</Text>
+
+      <TouchableOpacity
+        style={styles.uploadButton}
+        onPress={addPdf}
+        disabled={loading}>
+        <Text style={styles.buttonText}>Add PDF</Text>
+      </TouchableOpacity>
 
       <View style={styles.row}>
         <TextInput
@@ -101,6 +139,13 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 16,
     justifyContent: 'center',
+  },
+  uploadButton: {
+    backgroundColor: '#16a34a',
+    borderRadius: 8,
+    padding: 14,
+    alignItems: 'center',
+    marginBottom: 12,
   },
   buttonText: {color: '#fff', fontWeight: 'bold'},
   message: {color: '#555', textAlign: 'center', marginVertical: 12},
