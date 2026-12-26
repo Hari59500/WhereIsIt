@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -27,6 +27,18 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('Add a PDF to start');
 
+  // Load saved PDFs when the app opens
+  useEffect(() => {
+    NativeModules.PdfText.load()
+      .then((saved: Page[]) => {
+        setPages(saved);
+        if (saved.length) {
+          setMessage(`${saved.length} saved pages ready to search`);
+        }
+      })
+      .catch(() => setMessage('Could not load saved PDFs'));
+  }, []);
+
   const addPdf = async () => {
     try {
       const [file] = await pick({type: [types.pdf]});
@@ -35,7 +47,7 @@ export default function App() {
       setResults([]);
       setMessage('Reading...');
 
-      const texts: string[] = await NativeModules.PdfText.extract(file.uri);
+      const texts: string[] = await NativeModules.PdfText.extract(file.uri, name);
       setPages(old => [
         ...old.filter(p => p.file_name !== name),
         ...texts.map((text, i) => ({file_name: name, page: i + 1, text})),
@@ -77,7 +89,7 @@ export default function App() {
 
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="dark-content" backgroundColor="#fff" />
+      <StatusBar barStyle="dark-content" />
       <Text style={styles.title}>WhereIsIt</Text>
 
       <TouchableOpacity
