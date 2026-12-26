@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.view.View
+import androidx.core.content.FileProvider
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
@@ -23,6 +24,9 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
 import kotlin.concurrent.thread
+
+// Lets a PDF viewer app read the file you tapped
+class PdfProvider : FileProvider()
 
 // Saves page text in a SQLite database inside the app
 class PageStore(context: Context) : SQLiteOpenHelper(context, "whereisit.db", null, 1) {
@@ -143,6 +147,22 @@ class PdfTextModule(private val context: ReactApplicationContext) :
       stripper.startPage = page
       stripper.endPage = page
       stripper.getText(document)
+    }
+  }
+
+  @ReactMethod
+  fun open(name: String, promise: Promise) {
+    try {
+      val file = File(Environment.getExternalStorageDirectory(), name)
+      check(file.isFile) { "File not found" }
+      val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+      context.startActivity(
+          Intent(Intent.ACTION_VIEW)
+              .setDataAndType(uri, "application/pdf")
+              .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+      promise.resolve(null)
+    } catch (e: Throwable) {
+      promise.reject("OPEN_ERROR", "Could not open this PDF", e)
     }
   }
 

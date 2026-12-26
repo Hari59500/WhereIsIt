@@ -174,6 +174,12 @@ export default function App() {
     return `Pages ${list.slice(0, 3).join(', ')}${more}`;
   };
 
+  const openPdf = (name: string) => {
+    NativeModules.PdfText.open(name).catch(() =>
+      setMessage('Cannot open this file. Tap Scan phone and try again.'),
+    );
+  };
+
   // Shows the searched word highlighted inside the snippet
   const highlight = (text: string) => {
     const q = searched.toLowerCase();
@@ -254,7 +260,9 @@ export default function App() {
           const parts = item.file_name.split('/');
           const name = parts.pop();
           return (
-            <View style={styles.card}>
+            <TouchableOpacity
+              style={styles.card}
+              onPress={() => openPdf(item.file_name)}>
               <View style={styles.cardTop}>
                 <Text style={styles.file} numberOfLines={2}>
                   {name}
@@ -267,7 +275,7 @@ export default function App() {
                 </Text>
               )}
               <Text style={styles.snippet}>{highlight(item.snippet)}</Text>
-            </View>
+            </TouchableOpacity>
           );
         }}
       />
