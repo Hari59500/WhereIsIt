@@ -129,26 +129,49 @@ export default function App() {
     setMessage('');
   };
 
-  const results = useMemo(() => {
+  const [results, setResults] = useState<Result[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  // Search in small batches so the screen and animation do not freeze
+  useEffect(() => {
+    let cancelled = false;
     const found: Result[] = [];
-    if (!searched) {
-      return found;
-    }
-    for (const p of pages) {
-      const text = p.text.replace(/\s+/g, ' ');
-      const at = findAt(text, searched, wholeWord);
-      if (at >= 0) {
-        found.push({
-          file_name: p.file_name,
-          page: p.page,
-          snippet: text.slice(
-            Math.max(at - 60, 0),
-            at + searched.length + 60,
-          ),
-        });
+    let index = 0;
+    setResults([]);
+    setSearching(!!searched);
+
+    const step = () => {
+      if (cancelled || !searched) {
+        return;
       }
-    }
-    return found;
+      const end = Math.min(index + 200, pages.length);
+      for (; index < end; index++) {
+        const p = pages[index];
+        const text = p.text.replace(/\s+/g, ' ');
+        const at = findAt(text, searched, wholeWord);
+        if (at >= 0) {
+          found.push({
+            file_name: p.file_name,
+            page: p.page,
+            snippet: text.slice(
+              Math.max(at - 60, 0),
+              at + searched.length + 60,
+            ),
+          });
+        }
+      }
+      if (index < pages.length) {
+        setTimeout(step, 0);
+      } else {
+        setResults(found);
+        setSearching(false);
+      }
+    };
+    setTimeout(step, 50);
+
+    return () => {
+      cancelled = true;
+    };
   }, [pages, searched, wholeWord]);
 
   // Either one card per matching page, or one card per file
@@ -201,7 +224,7 @@ export default function App() {
       <StatusBar barStyle="light-content" />
       <View style={styles.header}>
         <Text style={styles.title}>WhereIsIt</Text>
-        <Text style={styles.subtitle}>Find any word in your PDFs</Text>
+        <Text style={styles.subtitle}>Search your PDFs</Text>
         <TextInput
           style={styles.input}
           value={query}
@@ -215,35 +238,45 @@ export default function App() {
 
       <View style={styles.row}>
         <TouchableOpacity
-          style={styles.chip}
+          style={[styles.chip, styles.primary]}
           onPress={() => scan(true)}
           disabled={loading}>
-          <Text style={styles.chipText}>Scan phone</Text>
+          <Text style={[styles.chipText, styles.primaryText]}>↻  Sync files</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.chip}
           onPress={addPdf}
           disabled={loading}>
-          <Text style={styles.chipText}>+ Add PDF</Text>
+          <Text style={styles.chipText}>＋  Import PDF</Text>
         </TouchableOpacity>
       </View>
 
       <View style={styles.ticks}>
-        <TouchableOpacity onPress={() => setOnePerFile(!onePerFile)}>
-          <Text style={styles.tick}>
-            {onePerFile ? '☑' : '☐'} One result per file
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => setWholeWord(!wholeWord)}>
-          <Text style={styles.tick}>
-            {wholeWord ? '☑' : '☐'} Whole word only
-          </Text>
-        </TouchableOpacity>
+        {[
+          {label: 'Group by file', on: onePerFile, set: setOnePerFile},
+          {label: 'Exact word', on: wholeWord, set: setWholeWord},
+        ].map(f => (
+          <TouchableOpacity
+            key={f.label}
+            style={[styles.pill, f.on && styles.pillOn]}
+            onPress={() => f.set(!f.on)}>
+            <Text style={[styles.tick, f.on && styles.tickOn]}>
+              {f.on ? '✓  ' : ''}
+              {f.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
       </View>
 
       {loading && <ActivityIndicator size="large" color="#4f46e5" />}
       {!!message && <Text style={styles.message}>{message}</Text>}
-      {!!searched && !loading && (
+      {searching && (
+        <View>
+          <ActivityIndicator size="large" color="#4f46e5" />
+          <Text style={styles.message}>Searching your PDFs...</Text>
+        </View>
+      )}
+      {!!searched && !loading && !searching && (
         <Text style={styles.count}>
           {results.length
             ? `${results.length} matching pages`
@@ -293,7 +326,7 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 24,
   },
   title: {fontSize: 28, fontWeight: 'bold', color: '#fff'},
-  subtitle: {color: '#e0e7ff', marginBottom: 16},
+  subtitle: {color: '#e0e7ff', fontSize: 15, marginBottom: 16},
   input: {
     backgroundColor: '#fff',
     borderRadius: 14,
@@ -311,12 +344,19 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   chipText: {color: '#4f46e5', fontWeight: 'bold'},
-  ticks: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingTop: 14,
+  primary: {backgroundColor: '#4f46e5'},
+  primaryText: {color: '#fff'},
+  ticks: {flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12},
+  pill: {
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
   },
-  tick: {color: '#374151', fontSize: 15},
+  pillOn: {backgroundColor: '#eef2ff', borderColor: '#4f46e5'},
+  tick: {color: '#4b5563', fontSize: 13, fontWeight: '600'},
+  tickOn: {color: '#4338ca'},
   message: {color: '#555', textAlign: 'center', margin: 12},
   count: {color: '#6b7280', marginHorizontal: 18, marginTop: 12},
   list: {padding: 16},
