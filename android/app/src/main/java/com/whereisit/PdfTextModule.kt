@@ -60,6 +60,13 @@ class PdfTextModule(private val context: ReactApplicationContext) :
 
   private val store = PageStore(context)
 
+  @Volatile private var current = ""
+
+  @ReactMethod
+  fun progress(promise: Promise) {
+    promise.resolve(current)
+  }
+
   private fun allowed() =
       Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
 
@@ -94,11 +101,12 @@ class PdfTextModule(private val context: ReactApplicationContext) :
         var failed = 0
 
         root.walkTopDown()
-            .onEnter { it == root || (!it.name.startsWith(".") && it != File(root, "Android")) }
+            .onEnter { it == root || (!it.name.startsWith(".") && it != File(root, "Android/data") && it != File(root, "Android/obb")) }
             .filter { it.isFile && it.extension.equals("pdf", ignoreCase = true) }
             .forEach { file ->
               val name = file.relativeTo(root).path
               found.add(name)
+              current = "File ${found.size}: $name"
               val stamp = "${file.length()}:${file.lastModified()}"
               if (seen.getString(name, null) != stamp) {
                 try {

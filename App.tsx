@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -21,10 +21,22 @@ import {
 type Page = {file_name: string; page: number; text: string};
 type Result = {file_name: string; page: number; snippet: string};
 
+// Position of the word in the text, or -1
+function findAt(text: string, q: string, whole: boolean) {
+  if (!whole) {
+    return text.toLowerCase().indexOf(q.toLowerCase());
+  }
+  const safe = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`(^|[^a-z0-9])${safe}(?![a-z0-9])`, 'i').exec(text);
+  return match ? match.index + match[1].length : -1;
+}
+
 export default function App() {
   const [query, setQuery] = useState('');
+  const [searched, setSearched] = useState('');
   const [pages, setPages] = useState<Page[]>([]);
-  const [results, setResults] = useState<Result[]>([]);
+  const [wholeWord, setWholeWord] = useState(false);
+  const [onePerFile, setOnePerFile] = useState(true);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('Add a PDF to start');
 
@@ -49,7 +61,16 @@ export default function App() {
       }
       setLoading(true);
       setMessage('Scanning your phone...');
-      const r = await NativeModules.PdfText.scan();
+      // Show which file is being read
+      const timer = setInterval(async () => {
+        const text = await NativeModules.PdfText.progress();
+        if (text && scanning.current) {
+          setMessage(`Scanning... ${text}`);
+        }
+      }, 1000);
+      const r = await NativeModules.PdfText.scan().finally(() =>
+        clearInterval(timer),
+      );
       await loadSaved();
       setMessage(
         `${r.total} PDFs found, ${r.added} newly read, ${r.failed} failed`,
@@ -81,7 +102,7 @@ export default function App() {
       const [file] = await pick({type: [types.pdf]});
       const name = file.name ?? 'document.pdf';
       setLoading(true);
-      setResults([]);
+      setSearched('');
       setMessage('Reading...');
 
       const texts: string[] = await NativeModules.PdfText.extract(file.uri, name);
@@ -104,115 +125,212 @@ export default function App() {
   };
 
   const search = () => {
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      return;
-    }
+    setSearched(query.trim());
+    setMessage('');
+  };
+
+  const results = useMemo(() => {
     const found: Result[] = [];
+    if (!searched) {
+      return found;
+    }
     for (const p of pages) {
       const text = p.text.replace(/\s+/g, ' ');
-      const at = text.toLowerCase().indexOf(q);
+      const at = findAt(text, searched, wholeWord);
       if (at >= 0) {
         found.push({
           file_name: p.file_name,
           page: p.page,
-          snippet: text.slice(Math.max(at - 60, 0), at + q.length + 60),
+          snippet: text.slice(
+            Math.max(at - 60, 0),
+            at + searched.length + 60,
+          ),
         });
       }
     }
-    setResults(found);
-    setMessage(found.length ? '' : 'No matches found');
+    return found;
+  }, [pages, searched, wholeWord]);
+
+  // Either one card per matching page, or one card per file
+  const cards = useMemo(() => {
+    const byFile = new Map<string, Result & {list: number[]}>();
+    for (const r of results) {
+      const key = onePerFile ? r.file_name : `${r.file_name}-${r.page}`;
+      const card = byFile.get(key);
+      if (card) {
+        card.list.push(r.page);
+      } else {
+        byFile.set(key, {...r, list: [r.page]});
+      }
+    }
+    return [...byFile.values()];
+  }, [results, onePerFile]);
+
+  const pageLabel = (list: number[]) => {
+    if (list.length === 1) {
+      return `Page ${list[0]}`;
+    }
+    const more = list.length > 3 ? ` + ${list.length - 3} more` : '';
+    return `Pages ${list.slice(0, 3).join(', ')}${more}`;
+  };
+
+  // Shows the searched word highlighted inside the snippet
+  const highlight = (text: string) => {
+    const q = searched.toLowerCase();
+    const at = q ? findAt(text, q, wholeWord) : -1;
+    if (!q || at < 0) {
+      return text;
+    }
+    return (
+      <>
+        {text.slice(0, at)}
+        <Text style={styles.match}>{text.slice(at, at + q.length)}</Text>
+        {text.slice(at + q.length)}
+      </>
+    );
   };
 
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="dark-content" />
-      <Text style={styles.title}>WhereIsIt</Text>
-
-      <TouchableOpacity
-        style={styles.uploadButton}
-        onPress={addPdf}
-        disabled={loading}>
-        <Text style={styles.buttonText}>Add PDF</Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={styles.uploadButton}
-        onPress={() => scan(true)}
-        disabled={loading}>
-        <Text style={styles.buttonText}>Scan phone</Text>
-      </TouchableOpacity>
-
-      <View style={styles.row}>
+      <StatusBar barStyle="light-content" />
+      <View style={styles.header}>
+        <Text style={styles.title}>WhereIsIt</Text>
+        <Text style={styles.subtitle}>Find any word in your PDFs</Text>
         <TextInput
           style={styles.input}
           value={query}
           onChangeText={setQuery}
           onSubmitEditing={search}
-          placeholder="Search inside PDFs"
+          placeholder="Type a word, then press search"
           placeholderTextColor="#888"
           returnKeyType="search"
         />
-        <TouchableOpacity style={styles.button} onPress={search}>
-          <Text style={styles.buttonText}>Search</Text>
+      </View>
+
+      <View style={styles.row}>
+        <TouchableOpacity
+          style={styles.chip}
+          onPress={() => scan(true)}
+          disabled={loading}>
+          <Text style={styles.chipText}>Scan phone</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.chip}
+          onPress={addPdf}
+          disabled={loading}>
+          <Text style={styles.chipText}>+ Add PDF</Text>
         </TouchableOpacity>
       </View>
 
-      {loading && <ActivityIndicator size="large" />}
+      <View style={styles.ticks}>
+        <TouchableOpacity onPress={() => setOnePerFile(!onePerFile)}>
+          <Text style={styles.tick}>
+            {onePerFile ? '☑' : '☐'} One result per file
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => setWholeWord(!wholeWord)}>
+          <Text style={styles.tick}>
+            {wholeWord ? '☑' : '☐'} Whole word only
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {loading && <ActivityIndicator size="large" color="#4f46e5" />}
       {!!message && <Text style={styles.message}>{message}</Text>}
+      {!!searched && !loading && (
+        <Text style={styles.count}>
+          {results.length
+            ? `${results.length} matching pages`
+            : 'No matches found'}
+        </Text>
+      )}
 
       <FlatList
-        data={results}
+        data={cards}
         keyExtractor={item => `${item.file_name}-${item.page}`}
         keyboardShouldPersistTaps="handled"
-        renderItem={({item}) => (
-          <View style={styles.card}>
-            <Text style={styles.file}>{item.file_name}</Text>
-            <Text style={styles.page}>Page {item.page}</Text>
-            <Text style={styles.snippet}>{item.snippet}</Text>
-          </View>
-        )}
+        contentContainerStyle={styles.list}
+        renderItem={({item}) => {
+          const parts = item.file_name.split('/');
+          const name = parts.pop();
+          return (
+            <View style={styles.card}>
+              <View style={styles.cardTop}>
+                <Text style={styles.file} numberOfLines={2}>
+                  {name}
+                </Text>
+                <Text style={styles.badge}>{pageLabel(item.list)}</Text>
+              </View>
+              {parts.length > 0 && (
+                <Text style={styles.folder} numberOfLines={1}>
+                  {parts.join(' / ')}
+                </Text>
+              )}
+              <Text style={styles.snippet}>{highlight(item.snippet)}</Text>
+            </View>
+          );
+        }}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {flex: 1, backgroundColor: '#fff', padding: 16, paddingTop: 48},
-  title: {fontSize: 28, fontWeight: 'bold', color: '#111', marginBottom: 16},
-  row: {flexDirection: 'row', marginBottom: 16},
+  screen: {flex: 1, backgroundColor: '#f3f4f6'},
+  header: {
+    backgroundColor: '#4f46e5',
+    padding: 20,
+    paddingTop: 52,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+  },
+  title: {fontSize: 28, fontWeight: 'bold', color: '#fff'},
+  subtitle: {color: '#e0e7ff', marginBottom: 16},
   input: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    color: '#111',
-  },
-  button: {
-    marginLeft: 8,
-    backgroundColor: '#2563eb',
-    borderRadius: 8,
+    backgroundColor: '#fff',
+    borderRadius: 14,
     paddingHorizontal: 16,
-    justifyContent: 'center',
+    color: '#111',
+    fontSize: 16,
   },
-  uploadButton: {
-    backgroundColor: '#16a34a',
-    borderRadius: 8,
-    padding: 14,
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  buttonText: {color: '#fff', fontWeight: 'bold'},
-  message: {color: '#555', textAlign: 'center', marginVertical: 12},
-  card: {
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
+  row: {flexDirection: 'row', paddingHorizontal: 16, paddingTop: 12, gap: 10},
+  chip: {
+    flex: 1,
+    backgroundColor: '#fff',
+    borderRadius: 12,
     padding: 12,
-    marginBottom: 10,
+    alignItems: 'center',
+    elevation: 2,
   },
-  file: {fontWeight: 'bold', color: '#111'},
-  page: {color: '#2563eb', marginVertical: 4},
-  snippet: {color: '#333'},
+  chipText: {color: '#4f46e5', fontWeight: 'bold'},
+  ticks: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingTop: 14,
+  },
+  tick: {color: '#374151', fontSize: 15},
+  message: {color: '#555', textAlign: 'center', margin: 12},
+  count: {color: '#6b7280', marginHorizontal: 18, marginTop: 12},
+  list: {padding: 16},
+  card: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 12,
+    elevation: 2,
+  },
+  cardTop: {flexDirection: 'row', alignItems: 'flex-start', gap: 8},
+  file: {flex: 1, fontWeight: 'bold', color: '#111'},
+  badge: {
+    maxWidth: '50%',
+    backgroundColor: '#eef2ff',
+    color: '#4f46e5',
+    fontWeight: 'bold',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  folder: {color: '#9ca3af', fontSize: 12, marginTop: 2},
+  snippet: {color: '#374151', marginTop: 8, lineHeight: 20},
+  match: {backgroundColor: '#fde68a', color: '#111', fontWeight: 'bold'},
 });
