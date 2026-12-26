@@ -1,9 +1,13 @@
 package com.whereisit
 
 import android.content.Context
+import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.view.View
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Arguments
@@ -17,6 +21,7 @@ import com.facebook.react.uimanager.ViewManager
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import java.io.File
 import kotlin.concurrent.thread
 
 // Saves page text in a SQLite database inside the app
@@ -28,6 +33,10 @@ class PageStore(context: Context) : SQLiteOpenHelper(context, "whereisit.db", nu
   override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
 
   // Adding the same file name again replaces the old copy
+  fun delete(name: String) {
+    writableDatabase.delete("pages", "file_name = ?", arrayOf(name))
+  }
+
   fun save(name: String, texts: List<String>) {
     val db = writableDatabase
     db.beginTransaction()
@@ -50,6 +59,84 @@ class PdfTextModule(private val context: ReactApplicationContext) :
   override fun getName() = "PdfText"
 
   private val store = PageStore(context)
+
+  private fun allowed() =
+      Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
+
+  @ReactMethod
+  fun hasAccess(promise: Promise) {
+    promise.resolve(allowed())
+  }
+
+  // Opens the "All files access" settings screen for this app
+  @ReactMethod
+  fun requestAccess() {
+    if (Build.VERSION.SDK_INT >= 30) {
+      context.startActivity(
+          Intent(
+                  Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                  Uri.parse("package:" + context.packageName))
+              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }
+
+  // Reads only new or changed PDFs, and forgets deleted ones
+  @ReactMethod
+  fun scan(promise: Promise) {
+    thread {
+      try {
+        check(allowed()) { "No storage access" }
+        PDFBoxResourceLoader.init(context)
+        val root = Environment.getExternalStorageDirectory()
+        val seen = context.getSharedPreferences("scanned", Context.MODE_PRIVATE)
+        val found = mutableSetOf<String>()
+        var added = 0
+        var failed = 0
+
+        root.walkTopDown()
+            .onEnter { it == root || (!it.name.startsWith(".") && it != File(root, "Android")) }
+            .filter { it.isFile && it.extension.equals("pdf", ignoreCase = true) }
+            .forEach { file ->
+              val name = file.relativeTo(root).path
+              found.add(name)
+              val stamp = "${file.length()}:${file.lastModified()}"
+              if (seen.getString(name, null) != stamp) {
+                try {
+                  val texts = PDDocument.load(file).use { readPages(it) }
+                  store.delete(file.name) // copy added earlier with "Add PDF"
+                  store.save(name, texts)
+                  added++
+                } catch (e: Throwable) {
+                  failed++
+                }
+                seen.edit().putString(name, stamp).apply()
+              }
+            }
+
+        seen.all.keys.filter { it !in found }.forEach {
+          store.delete(it)
+          seen.edit().remove(it).apply()
+        }
+
+        val result = Arguments.createMap()
+        result.putInt("total", found.size)
+        result.putInt("added", added)
+        result.putInt("failed", failed)
+        promise.resolve(result)
+      } catch (e: Throwable) {
+        promise.reject("SCAN_ERROR", "Scan failed", e)
+      }
+    }
+  }
+
+  private fun readPages(document: PDDocument): List<String> {
+    val stripper = PDFTextStripper()
+    return (1..document.numberOfPages).map { page ->
+      stripper.startPage = page
+      stripper.endPage = page
+      stripper.getText(document)
+    }
+  }
 
   @ReactMethod
   fun load(promise: Promise) {

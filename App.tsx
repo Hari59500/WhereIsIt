@@ -1,6 +1,7 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   NativeModules,
   StatusBar,
@@ -27,16 +28,52 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('Add a PDF to start');
 
-  // Load saved PDFs when the app opens
-  useEffect(() => {
-    NativeModules.PdfText.load()
-      .then((saved: Page[]) => {
-        setPages(saved);
-        if (saved.length) {
-          setMessage(`${saved.length} saved pages ready to search`);
+  const scanning = useRef(false);
+
+  const loadSaved = async () => {
+    const saved: Page[] = await NativeModules.PdfText.load();
+    setPages(saved);
+  };
+
+  const scan = async (askPermission: boolean) => {
+    if (scanning.current) {
+      return;
+    }
+    scanning.current = true;
+    try {
+      if (!(await NativeModules.PdfText.hasAccess())) {
+        if (askPermission) {
+          NativeModules.PdfText.requestAccess();
         }
-      })
+        return;
+      }
+      setLoading(true);
+      setMessage('Scanning your phone...');
+      const r = await NativeModules.PdfText.scan();
+      await loadSaved();
+      setMessage(
+        `${r.total} PDFs found, ${r.added} newly read, ${r.failed} failed`,
+      );
+    } catch {
+      setMessage('Scan failed');
+    } finally {
+      setLoading(false);
+      scanning.current = false;
+    }
+  };
+
+  // Scan when the app opens, and when you return from the settings screen
+  useEffect(() => {
+    loadSaved()
+      .then(() => scan(false))
       .catch(() => setMessage('Could not load saved PDFs'));
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        scan(false);
+      }
+    });
+    return () => listener.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const addPdf = async () => {
@@ -97,6 +134,13 @@ export default function App() {
         onPress={addPdf}
         disabled={loading}>
         <Text style={styles.buttonText}>Add PDF</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.uploadButton}
+        onPress={() => scan(true)}
+        disabled={loading}>
+        <Text style={styles.buttonText}>Scan phone</Text>
       </TouchableOpacity>
 
       <View style={styles.row}>
