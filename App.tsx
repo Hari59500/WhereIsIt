@@ -86,7 +86,7 @@ export default function App() {
   // Scan when the app opens, and when you return from the settings screen
   useEffect(() => {
     loadSaved()
-      .then(() => scan(false))
+      .then(() => scan(true))
       .catch(() => setMessage('Could not load saved PDFs'));
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') {
@@ -242,12 +242,6 @@ export default function App() {
           onPress={() => scan(true)}
           disabled={loading}>
           <Text style={[styles.chipText, styles.primaryText]}>↻  Sync files</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.chip}
-          onPress={addPdf}
-          disabled={loading}>
-          <Text style={styles.chipText}>＋  Import PDF</Text>
         </TouchableOpacity>
       </View>
 
