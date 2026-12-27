@@ -11,12 +11,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import {
-  errorCodes,
-  isErrorWithCode,
-  pick,
-  types,
-} from '@react-native-documents/picker';
 
 type Page = {file_name: string; page: number; text: string};
 type Result = {file_name: string; page: number; snippet: string};
@@ -36,9 +30,9 @@ export default function App() {
   const [searched, setSearched] = useState('');
   const [pages, setPages] = useState<Page[]>([]);
   const [wholeWord, setWholeWord] = useState(false);
-  const [onePerFile, setOnePerFile] = useState(true);
+  const [onePerFile, setOnePerFile] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('Add a PDF to start');
+  const [message, setMessage] = useState('Tap Sync files and allow access');
 
   const scanning = useRef(false);
 
@@ -96,33 +90,6 @@ export default function App() {
     return () => listener.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const addPdf = async () => {
-    try {
-      const [file] = await pick({type: [types.pdf]});
-      const name = file.name ?? 'document.pdf';
-      setLoading(true);
-      setSearched('');
-      setMessage('Reading...');
-
-      const texts: string[] = await NativeModules.PdfText.extract(file.uri, name);
-      setPages(old => [
-        ...old.filter(p => p.file_name !== name),
-        ...texts.map((text, i) => ({file_name: name, page: i + 1, text})),
-      ]);
-      setMessage(`Added ${name} (${texts.length} pages)`);
-    } catch (error) {
-      if (
-        isErrorWithCode(error) &&
-        error.code === errorCodes.OPERATION_CANCELED
-      ) {
-        return;
-      }
-      setMessage('Could not read this PDF');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const search = () => {
     setSearched(query.trim());
@@ -189,6 +156,11 @@ export default function App() {
     return [...byFile.values()];
   }, [results, onePerFile]);
 
+  const fileCount = useMemo(
+    () => new Set(pages.map(p => p.file_name)).size,
+    [pages],
+  );
+
   const pageLabel = (list: number[]) => {
     if (list.length === 1) {
       return `Page ${list[0]}`;
@@ -199,7 +171,7 @@ export default function App() {
 
   const openPdf = (name: string) => {
     NativeModules.PdfText.open(name).catch(() =>
-      setMessage('Cannot open this file. Tap Scan phone and try again.'),
+      setMessage('Cannot open this file. Tap Sync files and try again.'),
     );
   };
 
@@ -283,6 +255,32 @@ export default function App() {
         keyExtractor={item => `${item.file_name}-${item.page}`}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.list}
+        ListEmptyComponent={
+          !searched && !loading ? (
+            <View>
+              <View style={styles.stats}>
+                {[
+                  {value: fileCount, label: 'PDFs searchable'},
+                  {value: pages.length, label: 'Pages indexed'},
+                ].map(s => (
+                  <View key={s.label} style={styles.stat}>
+                    <Text style={styles.statValue}>{s.value}</Text>
+                    <Text style={styles.statLabel}>{s.label}</Text>
+                  </View>
+                ))}
+              </View>
+              <View style={styles.card}>
+                <Text style={styles.file}>💡 Search tips</Text>
+                <Text style={styles.snippet}>
+                  🔍 Type a word inside any PDF{'\n'}
+                  🎯 Use “Exact word” for whole words only{'\n'}
+                  📄 Tap a result to open the file{'\n'}
+                  🔒 Your files stay on your phone
+                </Text>
+              </View>
+            </View>
+          ) : null
+        }
         renderItem={({item}) => {
           const parts = item.file_name.split('/');
           const name = parts.pop();
@@ -374,5 +372,16 @@ const styles = StyleSheet.create({
   },
   folder: {color: '#9ca3af', fontSize: 12, marginTop: 2},
   snippet: {color: '#374151', marginTop: 8, lineHeight: 20},
+  stats: {flexDirection: 'row', gap: 12, marginBottom: 12},
+  stat: {
+    flex: 1,
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 16,
+    alignItems: 'center',
+    elevation: 2,
+  },
+  statValue: {fontSize: 26, fontWeight: 'bold', color: '#4f46e5'},
+  statLabel: {color: '#6b7280', marginTop: 4},
   match: {backgroundColor: '#fde68a', color: '#111', fontWeight: 'bold'},
 });

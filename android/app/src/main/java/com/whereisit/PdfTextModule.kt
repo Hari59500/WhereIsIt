@@ -36,11 +36,11 @@ class PageStore(context: Context) : SQLiteOpenHelper(context, "whereisit.db", nu
 
   override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
 
-  // Adding the same file name again replaces the old copy
   fun delete(name: String) {
     writableDatabase.delete("pages", "file_name = ?", arrayOf(name))
   }
 
+  // Saving the same file path again replaces the old copy
   fun save(name: String, texts: List<String>) {
     val db = writableDatabase
     db.beginTransaction()
@@ -104,18 +104,20 @@ class PdfTextModule(private val context: ReactApplicationContext) :
         var added = 0
         var failed = 0
 
-        root.walkTopDown()
+                current = "Counting PDFs..."
+        val files = root.walkTopDown()
             .onEnter { it == root || (!it.name.startsWith(".") && it != File(root, "Android/data") && it != File(root, "Android/obb")) }
             .filter { it.isFile && it.extension.equals("pdf", ignoreCase = true) }
-            .forEach { file ->
+            .toList()
+
+        files.forEach { file ->
               val name = file.relativeTo(root).path
               found.add(name)
-              current = "File ${found.size}: $name"
+              current = "${found.size} of ${files.size}: $name"
               val stamp = "${file.length()}:${file.lastModified()}"
               if (seen.getString(name, null) != stamp) {
                 try {
                   val texts = PDDocument.load(file).use { readPages(it) }
-                  store.delete(file.name) // copy added earlier with "Add PDF"
                   store.save(name, texts)
                   added++
                 } catch (e: Throwable) {
@@ -185,32 +187,6 @@ class PdfTextModule(private val context: ReactApplicationContext) :
         promise.resolve(rows)
       } catch (e: Throwable) {
         promise.reject("DB_ERROR", "Could not load saved PDFs", e)
-      }
-    }
-  }
-
-  @ReactMethod
-  fun extract(uri: String, name: String, promise: Promise) {
-    thread {
-      try {
-        PDFBoxResourceLoader.init(context)
-        val texts = mutableListOf<String>()
-        context.contentResolver.openInputStream(Uri.parse(uri))!!.use { input ->
-          PDDocument.load(input).use { document ->
-            val stripper = PDFTextStripper()
-            for (page in 1..document.numberOfPages) {
-              stripper.startPage = page
-              stripper.endPage = page
-              texts.add(stripper.getText(document))
-            }
-          }
-        }
-        store.save(name, texts)
-        val pages = Arguments.createArray()
-        texts.forEach { pages.pushString(it) }
-        promise.resolve(pages)
-      } catch (e: Throwable) {
-        promise.reject("PDF_ERROR", "Could not read this PDF", e)
       }
     }
   }
