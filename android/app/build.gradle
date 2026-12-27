@@ -85,12 +85,20 @@ android {
         versionCode 1
         versionName "1.0"
     }
-    signingConfigs {
+        signingConfigs {
         debug {
             storeFile file('debug.keystore')
             storePassword 'android'
             keyAlias 'androiddebugkey'
             keyPassword 'android'
+        }
+        release {
+            if (project.hasProperty('WHEREISIT_STORE_FILE')) {
+                storeFile file(WHEREISIT_STORE_FILE)
+                storePassword WHEREISIT_STORE_PASSWORD
+                keyAlias WHEREISIT_KEY_ALIAS
+                keyPassword WHEREISIT_KEY_PASSWORD
+            }
         }
     }
     buildTypes {
@@ -98,9 +106,7 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig project.hasProperty('WHEREISIT_STORE_FILE') ? signingConfigs.release : signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
