@@ -67,7 +67,9 @@ export default function App() {
       );
       await loadSaved();
       setMessage(
-        `${r.total} PDFs found, ${r.added} newly read, ${r.failed} failed`,
+        r.added || r.failed
+          ? `${r.added} new files read, ${r.failed} failed`
+          : 'Your library is up to date',
       );
     } catch {
       setMessage('Scan failed');
@@ -196,7 +198,7 @@ export default function App() {
       <StatusBar barStyle="light-content" />
       <View style={styles.header}>
         <Text style={styles.title}>WhereIsIt</Text>
-        <Text style={styles.subtitle}>Search your PDFs</Text>
+        <Text style={styles.subtitle}>Private, offline PDF search</Text>
         <TextInput
           style={styles.input}
           value={query}
@@ -213,7 +215,7 @@ export default function App() {
           style={[styles.chip, styles.primary]}
           onPress={() => scan(true)}
           disabled={loading}>
-          <Text style={[styles.chipText, styles.primaryText]}>↻  Sync files</Text>
+          <Text style={[styles.chipText, styles.primaryText]}>↻  Sync now</Text>
         </TouchableOpacity>
       </View>
 
@@ -258,25 +260,32 @@ export default function App() {
         ListEmptyComponent={
           !searched && !loading ? (
             <View>
-              <View style={styles.stats}>
+              <View style={[styles.card, styles.stats]}>
                 {[
-                  {value: fileCount, label: 'PDFs searchable'},
+                  {value: fileCount, label: 'Documents'},
                   {value: pages.length, label: 'Pages indexed'},
-                ].map(s => (
-                  <View key={s.label} style={styles.stat}>
-                    <Text style={styles.statValue}>{s.value}</Text>
-                    <Text style={styles.statLabel}>{s.label}</Text>
+                ].map(item => (
+                  <View key={item.label} style={styles.stat}>
+                    <Text style={styles.statValue}>
+                      {item.value.toLocaleString()}
+                    </Text>
+                    <Text style={styles.statLabel}>{item.label}</Text>
                   </View>
                 ))}
               </View>
               <View style={styles.card}>
-                <Text style={styles.file}>💡 Search tips</Text>
-                <Text style={styles.snippet}>
-                  🔍 Type a word inside any PDF{'\n'}
-                  🎯 Use “Exact word” for whole words only{'\n'}
-                  📄 Tap a result to open the file{'\n'}
-                  🔒 Your files stay on your phone
-                </Text>
+                <Text style={styles.file}>How it works</Text>
+                {[
+                  'Search any word inside your PDFs',
+                  'See the file and page where it appears',
+                  'Tap a result to open the document',
+                  'Everything stays on your phone',
+                ].map((tip, i) => (
+                  <View key={tip} style={styles.tipRow}>
+                    <Text style={styles.tipNumber}>{i + 1}</Text>
+                    <Text style={styles.tipText}>{tip}</Text>
+                  </View>
+                ))}
               </View>
             </View>
           ) : null
@@ -311,7 +320,7 @@ export default function App() {
 const styles = StyleSheet.create({
   screen: {flex: 1, backgroundColor: '#f3f4f6'},
   header: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#1e1b4b',
     padding: 20,
     paddingTop: 52,
     borderBottomLeftRadius: 24,
@@ -336,8 +345,8 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   chipText: {color: '#4f46e5', fontWeight: 'bold'},
-  primary: {backgroundColor: '#4f46e5'},
-  primaryText: {color: '#fff'},
+  primary: {borderWidth: 1, borderColor: '#c7d2fe', elevation: 0},
+  primaryText: {color: '#4f46e5'},
   ticks: {flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12},
   pill: {
     borderWidth: 1,
@@ -372,16 +381,21 @@ const styles = StyleSheet.create({
   },
   folder: {color: '#9ca3af', fontSize: 12, marginTop: 2},
   snippet: {color: '#374151', marginTop: 8, lineHeight: 20},
-  stats: {flexDirection: 'row', gap: 12, marginBottom: 12},
-  stat: {
-    flex: 1,
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 16,
-    alignItems: 'center',
-    elevation: 2,
+  stats: {flexDirection: 'row', paddingVertical: 18},
+  stat: {flex: 1, alignItems: 'center'},
+  statValue: {fontSize: 26, fontWeight: 'bold', color: '#111827'},
+  statLabel: {color: '#6b7280', fontSize: 13, marginTop: 2},
+  tipRow: {flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14},
+  tipNumber: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#eef2ff',
+    color: '#4f46e5',
+    fontWeight: 'bold',
+    textAlign: 'center',
+    lineHeight: 24,
   },
-  statValue: {fontSize: 26, fontWeight: 'bold', color: '#4f46e5'},
-  statLabel: {color: '#6b7280', marginTop: 4},
+  tipText: {flex: 1, color: '#374151'},
   match: {backgroundColor: '#fde68a', color: '#111', fontWeight: 'bold'},
 });
