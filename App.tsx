@@ -15,6 +15,23 @@ import {
 type Page = {file_name: string; page: number; text: string};
 type Result = {file_name: string; page: number; snippet: string};
 
+// File type filter buttons, with the file ending each one shows
+const KINDS = [
+  {label: 'All', ext: ''},
+  {label: 'PDF', ext: '.pdf'},
+  {label: 'Word', ext: '.docx'},
+  {label: 'PPT', ext: '.pptx'},
+  {label: 'Text', ext: '.txt'},
+];
+
+// Short label and colour for each file type
+const TAGS: Record<string, {label: string; color: string}> = {
+  pdf: {label: 'PDF', color: '#dc2626'},
+  docx: {label: 'DOC', color: '#2563eb'},
+  pptx: {label: 'PPT', color: '#ea580c'},
+  txt: {label: 'TXT', color: '#4b5563'},
+};
+
 // Position of the word in the text, or -1
 function findAt(text: string, q: string, whole: boolean) {
   if (!whole) {
@@ -33,6 +50,8 @@ export default function App() {
   const [onePerFile, setOnePerFile] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('Tap Sync files and allow access');
+
+  const [kind, setKind] = useState('');
 
   const scanning = useRef(false);
 
@@ -83,7 +102,7 @@ export default function App() {
   useEffect(() => {
     loadSaved()
       .then(() => scan(true))
-      .catch(() => setMessage('Could not load saved PDFs'));
+      .catch(() => setMessage('Could not load saved files'));
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') {
         scan(false);
@@ -143,10 +162,16 @@ export default function App() {
     };
   }, [pages, searched, wholeWord]);
 
+  // Keep only the chosen file type
+  const shown = useMemo(
+    () => results.filter(r => r.file_name.toLowerCase().endsWith(kind)),
+    [results, kind],
+  );
+
   // Either one card per matching page, or one card per file
   const cards = useMemo(() => {
     const byFile = new Map<string, Result & {list: number[]}>();
-    for (const r of results) {
+    for (const r of shown) {
       const key = onePerFile ? r.file_name : `${r.file_name}-${r.page}`;
       const card = byFile.get(key);
       if (card) {
@@ -156,19 +181,24 @@ export default function App() {
       }
     }
     return [...byFile.values()];
-  }, [results, onePerFile]);
+  }, [shown, onePerFile]);
 
   const fileCount = useMemo(
     () => new Set(pages.map(p => p.file_name)).size,
     [pages],
   );
 
-  const pageLabel = (list: number[]) => {
+  const pageLabel = (file: string, list: number[]) => {
+    // Page 0 means the file type has no page numbers
+    if (list[0] === 0) {
+      return file.toLowerCase().endsWith('.docx') ? 'Word' : 'Text';
+    }
+    const unit = file.toLowerCase().endsWith('.pptx') ? 'Slide' : 'Page';
     if (list.length === 1) {
-      return `Page ${list[0]}`;
+      return `${unit} ${list[0]}`;
     }
     const more = list.length > 3 ? ` + ${list.length - 3} more` : '';
-    return `Pages ${list.slice(0, 3).join(', ')}${more}`;
+    return `${unit}s ${list.slice(0, 3).join(', ')}${more}`;
   };
 
   const openPdf = (name: string) => {
@@ -193,12 +223,18 @@ export default function App() {
     );
   };
 
+  // "105 of 1362" in the message becomes the width of the progress bar
+  const progress = message.match(/(\d+) of (\d+)/);
+  const percent = progress
+    ? (100 * Number(progress[1])) / Number(progress[2])
+    : 0;
+
   return (
     <View style={styles.screen}>
       <StatusBar barStyle="light-content" />
       <View style={styles.header}>
         <Text style={styles.title}>WhereIsIt</Text>
-        <Text style={styles.subtitle}>Private, offline PDF search</Text>
+        <Text style={styles.subtitle}>Private, offline file search</Text>
         <TextInput
           style={styles.input}
           value={query}
@@ -236,18 +272,47 @@ export default function App() {
         ))}
       </View>
 
+      <View style={styles.ticks}>
+        {KINDS.map(k => (
+          <TouchableOpacity
+            key={k.label}
+            style={[styles.pill, kind === k.ext && styles.pillOn]}
+            onPress={() => setKind(k.ext)}>
+            <Text style={[styles.tick, kind === k.ext && styles.tickOn]}>
+              {k.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
       {loading && <ActivityIndicator size="large" color="#4f46e5" />}
-      {!!message && <Text style={styles.message}>{message}</Text>}
+      {!!message && (
+        <View>
+          <Text style={[styles.message, loading && styles.scanCount]}>
+            {message.split(': ')[0]}
+          </Text>
+          {loading && !!progress && (
+            <View style={styles.track}>
+              <View style={[styles.bar, {width: `${percent}%`}]} />
+            </View>
+          )}
+          {message.includes(': ') && (
+            <Text style={styles.scanFile} numberOfLines={1}>
+              {message.slice(message.indexOf(': ') + 2).split('/').pop()}
+            </Text>
+          )}
+        </View>
+      )}
       {searching && (
         <View>
           <ActivityIndicator size="large" color="#4f46e5" />
-          <Text style={styles.message}>Searching your PDFs...</Text>
+          <Text style={styles.message}>Searching your files...</Text>
         </View>
       )}
       {!!searched && !loading && !searching && (
         <Text style={styles.count}>
-          {results.length
-            ? `${results.length} matching pages`
+          {shown.length
+            ? `${shown.length} matches`
             : 'No matches found'}
         </Text>
       )}
@@ -262,8 +327,8 @@ export default function App() {
             <View>
               <View style={[styles.card, styles.stats]}>
                 {[
-                  {value: fileCount, label: 'Documents'},
-                  {value: pages.length, label: 'Pages indexed'},
+                  {value: fileCount, label: 'Files'},
+                  {value: pages.length, label: 'Sections indexed'},
                 ].map(item => (
                   <View key={item.label} style={styles.stat}>
                     <Text style={styles.statValue}>
@@ -276,9 +341,9 @@ export default function App() {
               <View style={styles.card}>
                 <Text style={styles.file}>How it works</Text>
                 {[
-                  'Search any word inside your PDFs',
-                  'See the file and page where it appears',
-                  'Tap a result to open the document',
+                  'Search PDF, Word, PowerPoint and text files',
+                  'See the file, page or slide where it appears',
+                  'Tap a result to open the file',
                   'Everything stays on your phone',
                 ].map((tip, i) => (
                   <View key={tip} style={styles.tipRow}>
@@ -293,15 +358,21 @@ export default function App() {
         renderItem={({item}) => {
           const parts = item.file_name.split('/');
           const name = parts.pop();
+          const tag = TAGS[item.file_name.split('.').pop()!.toLowerCase()];
           return (
             <TouchableOpacity
               style={styles.card}
               onPress={() => openPdf(item.file_name)}>
               <View style={styles.cardTop}>
+                {tag && (
+                  <Text style={[styles.tag, {backgroundColor: tag.color}]}>
+                    {tag.label}
+                  </Text>
+                )}
                 <Text style={styles.file} numberOfLines={2}>
                   {name}
                 </Text>
-                <Text style={styles.badge}>{pageLabel(item.list)}</Text>
+                <Text style={styles.badge}>{pageLabel(item.file_name, item.list)}</Text>
               </View>
               {parts.length > 0 && (
                 <Text style={styles.folder} numberOfLines={1}>
@@ -359,6 +430,22 @@ const styles = StyleSheet.create({
   tick: {color: '#4b5563', fontSize: 13, fontWeight: '600'},
   tickOn: {color: '#4338ca'},
   message: {color: '#555', textAlign: 'center', margin: 12},
+  scanCount: {fontSize: 20, fontWeight: 'bold', color: '#111827'},
+  scanFile: {
+    color: '#9ca3af',
+    fontSize: 12,
+    textAlign: 'center',
+    marginHorizontal: 24,
+  },
+  track: {
+    height: 8,
+    marginHorizontal: 40,
+    marginBottom: 10,
+    borderRadius: 4,
+    backgroundColor: '#e5e7eb',
+    overflow: 'hidden',
+  },
+  bar: {height: 8, backgroundColor: '#4f46e5'},
   count: {color: '#6b7280', marginHorizontal: 18, marginTop: 12},
   list: {padding: 16},
   card: {
@@ -378,6 +465,14 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 2,
+  },
+  tag: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: 'bold',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
   },
   folder: {color: '#9ca3af', fontSize: 12, marginTop: 2},
   snippet: {color: '#374151', marginTop: 8, lineHeight: 20},

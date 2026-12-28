@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.util.Xml
 import android.view.View
 import androidx.core.content.FileProvider
 import com.facebook.react.ReactPackage
@@ -23,9 +24,22 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
+import java.util.zip.ZipFile
+import org.xmlpull.v1.XmlPullParser
 import kotlin.concurrent.thread
 
-// Lets a PDF viewer app read the file you tapped
+// File types the app can search, with the type used to open them
+private val TYPES =
+    mapOf(
+        "pdf" to "application/pdf",
+        "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "txt" to "text/plain")
+
+// Very long text in one database row would crash loading
+private const val MAX_CHARS = 500_000
+
+// Lets another app read the file you tapped
 class PdfProvider : FileProvider()
 
 // Saves page text in a SQLite database inside the app
@@ -42,12 +56,14 @@ class PageStore(context: Context) : SQLiteOpenHelper(context, "whereisit.db", nu
 
   // Saving the same file path again replaces the old copy
   fun save(name: String, texts: List<String>) {
+    val numbered = name.endsWith(".pdf", true) || name.endsWith(".pptx", true)
     val db = writableDatabase
     db.beginTransaction()
     try {
       db.delete("pages", "file_name = ?", arrayOf(name))
       texts.forEachIndexed { i, text ->
-        db.execSQL("INSERT INTO pages VALUES (?, ?, ?)", arrayOf<Any>(name, i + 1, text))
+        val number = if (numbered) i + 1 else 0
+        db.execSQL("INSERT INTO pages VALUES (?, ?, ?)", arrayOf<Any>(name, number, text))
       }
       db.setTransactionSuccessful()
     } finally {
@@ -56,7 +72,7 @@ class PageStore(context: Context) : SQLiteOpenHelper(context, "whereisit.db", nu
   }
 }
 
-// Reads the text of each PDF page on the phone
+// Reads the text of the files on the phone
 class PdfTextModule(private val context: ReactApplicationContext) :
     ReactContextBaseJavaModule(context) {
 
@@ -91,7 +107,7 @@ class PdfTextModule(private val context: ReactApplicationContext) :
     }
   }
 
-  // Reads only new or changed PDFs, and forgets deleted ones
+  // Reads only new or changed files, and forgets deleted ones
   @ReactMethod
   fun scan(promise: Promise) {
     thread {
@@ -104,10 +120,10 @@ class PdfTextModule(private val context: ReactApplicationContext) :
         var added = 0
         var failed = 0
 
-                current = "Counting PDFs..."
+        current = "Counting files..."
         val files = root.walkTopDown()
             .onEnter { it == root || (!it.name.startsWith(".") && it != File(root, "Android/data") && it != File(root, "Android/obb")) }
-            .filter { it.isFile && it.extension.equals("pdf", ignoreCase = true) }
+            .filter { it.isFile && it.extension.lowercase() in TYPES && !it.name.startsWith("~$") }
             .toList()
 
         files.forEach { file ->
@@ -116,14 +132,14 @@ class PdfTextModule(private val context: ReactApplicationContext) :
               current = "${found.size} of ${files.size}: $name"
               val stamp = "${file.length()}:${file.lastModified()}"
               if (seen.getString(name, null) != stamp) {
+                // Mark it first, so a file that freezes the scan is skipped next time
+                seen.edit().putString(name, stamp).commit()
                 try {
-                  val texts = PDDocument.load(file).use { readPages(it) }
-                  store.save(name, texts)
+                  store.save(name, readFile(file))
                   added++
                 } catch (e: Throwable) {
                   failed++
                 }
-                seen.edit().putString(name, stamp).apply()
               }
             }
 
@@ -143,6 +159,70 @@ class PdfTextModule(private val context: ReactApplicationContext) :
     }
   }
 
+  private fun readFile(file: File): List<String> =
+      when (file.extension.lowercase()) {
+        "pdf" -> PDDocument.load(file).use { readPages(it) }
+        "docx" -> readDocx(file)
+        "pptx" -> readPptx(file)
+        else -> listOf(readText(file))
+      }
+
+  private fun readText(file: File): String =
+      file.bufferedReader().use { reader ->
+        val buffer = CharArray(MAX_CHARS)
+        var length = 0
+        while (length < MAX_CHARS) {
+          val count = reader.read(buffer, length, MAX_CHARS - length)
+          if (count < 0) break
+          length += count
+        }
+        String(buffer, 0, length)
+      }
+
+  // DOCX and PPTX are zip files with XML inside
+  private fun readDocx(file: File): List<String> =
+      ZipFile(file).use { zip -> listOf(readXml(zip, "word/document.xml")) }
+
+  private fun readPptx(file: File): List<String> =
+      ZipFile(file).use { zip ->
+        val slide = Regex("ppt/slides/slide(\\d+)\\.xml")
+        val numbers =
+            zip.entries().asSequence()
+                .mapNotNull { slide.matchEntire(it.name)?.groupValues?.get(1)?.toInt() }
+                .sorted()
+                .toList()
+        numbers.map { readXml(zip, "ppt/slides/slide$it.xml") }
+      }
+
+  // Collects the text tags, with a new line after each paragraph
+  private fun readXml(zip: ZipFile, path: String): String {
+    val entry = checkNotNull(zip.getEntry(path)) { "Missing $path" }
+    val text = StringBuilder()
+    zip.getInputStream(entry).use { input ->
+      val parser = Xml.newPullParser()
+      parser.setInput(input, null)
+      var inText = false
+      var event = parser.eventType
+      while (event != XmlPullParser.END_DOCUMENT && text.length < MAX_CHARS) {
+        when (event) {
+          XmlPullParser.START_TAG ->
+              when (parser.name.substringAfter(':')) {
+                "t" -> inText = true
+                "tab", "br" -> text.append(' ')
+              }
+          XmlPullParser.TEXT -> if (inText) text.append(parser.text)
+          XmlPullParser.END_TAG ->
+              when (parser.name.substringAfter(':')) {
+                "t" -> inText = false
+                "p" -> text.append('\n')
+              }
+        }
+        event = parser.next()
+      }
+    }
+    return text.toString().take(MAX_CHARS)
+  }
+
   private fun readPages(document: PDDocument): List<String> {
     val stripper = PDFTextStripper()
     return (1..document.numberOfPages).map { page ->
@@ -160,11 +240,11 @@ class PdfTextModule(private val context: ReactApplicationContext) :
       val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
       context.startActivity(
           Intent(Intent.ACTION_VIEW)
-              .setDataAndType(uri, "application/pdf")
+              .setDataAndType(uri, TYPES[file.extension.lowercase()] ?: "*/*")
               .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
       promise.resolve(null)
     } catch (e: Throwable) {
-      promise.reject("OPEN_ERROR", "Could not open this PDF", e)
+      promise.reject("OPEN_ERROR", "Could not open this file", e)
     }
   }
 
@@ -186,7 +266,7 @@ class PdfTextModule(private val context: ReactApplicationContext) :
             }
         promise.resolve(rows)
       } catch (e: Throwable) {
-        promise.reject("DB_ERROR", "Could not load saved PDFs", e)
+        promise.reject("DB_ERROR", "Could not load saved files", e)
       }
     }
   }
