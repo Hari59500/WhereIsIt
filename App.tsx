@@ -74,8 +74,17 @@ export default function App() {
 
   const scanning = useRef(false);
 
+  // True only on the very first open, when nothing has been scanned before
+  const [firstOpen, setFirstOpen] = useState(false);
+  const checked = useRef(false);
+
   const loadStats = async () => {
-    setStats(await NativeModules.PdfText.stats());
+    const latest = await NativeModules.PdfText.stats();
+    if (!checked.current) {
+      checked.current = true;
+      setFirstOpen(latest.files === 0);
+    }
+    setStats(latest);
     setVersion(v => v + 1);
   };
 
@@ -242,7 +251,6 @@ export default function App() {
       <StatusBar barStyle="light-content" />
       <View style={styles.header}>
         <Text style={styles.title}>WhereIsIt</Text>
-        <Text style={styles.subtitle}>Private, offline file search</Text>
         <TextInput
           style={styles.input}
           value={query}
@@ -361,20 +369,21 @@ export default function App() {
                   })}
                 </View>
               </View>
-              <View style={styles.card}>
-                <Text style={styles.file}>How it works</Text>
-                {[
-                  'Search documents, sheets, slides and code',
-                  'See the file, page or slide where it appears',
-                  'Tap a result to open the file',
-                  'Everything stays on your phone',
-                ].map((tip, i) => (
-                  <View key={tip} style={styles.tipRow}>
-                    <Text style={styles.tipNumber}>{i + 1}</Text>
-                    <Text style={styles.tipText}>{tip}</Text>
-                  </View>
-                ))}
-              </View>
+              {firstOpen && (
+                <View style={styles.card}>
+                  <Text style={styles.file}>How it works</Text>
+                  {[
+                    'Search PDF, Word, PPT, Excel, text and code files',
+                    'See the file, page or slide where it appears',
+                    'Tap a result to open the file',
+                  ].map((tip, i) => (
+                    <View key={tip} style={styles.tipRow}>
+                      <Text style={styles.tipNumber}>{i + 1}</Text>
+                      <Text style={styles.tipText}>{tip}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
             </View>
           ) : null
         }
@@ -423,8 +432,12 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
   },
-  title: {fontSize: 28, fontWeight: 'bold', color: '#fff'},
-  subtitle: {color: '#e0e7ff', fontSize: 15, marginBottom: 16},
+  title: {
+    fontSize: 28,
+    fontWeight: 'bold',
+    color: '#fff',
+    marginBottom: 16,
+  },
   input: {
     backgroundColor: '#fff',
     borderRadius: 14,
