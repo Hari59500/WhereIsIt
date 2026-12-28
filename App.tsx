@@ -59,7 +59,10 @@ function findAt(text: string, q: string, whole: boolean) {
 export default function App() {
   const [query, setQuery] = useState('');
   const [searched, setSearched] = useState('');
-  const [stats, setStats] = useState({files: 0, sections: 0});
+  const [stats, setStats] = useState({
+    files: 0,
+    types: {} as Record<string, number>,
+  });
   // Goes up after each scan, so the current search runs again
   const [version, setVersion] = useState(0);
   const [wholeWord, setWholeWord] = useState(false);
@@ -336,18 +339,27 @@ export default function App() {
         ListEmptyComponent={
           !searched && !loading ? (
             <View>
-              <View style={[styles.card, styles.stats]}>
-                {[
-                  {value: stats.files, label: 'Files'},
-                  {value: stats.sections, label: 'Sections indexed'},
-                ].map(item => (
-                  <View key={item.label} style={styles.stat}>
-                    <Text style={styles.statValue}>
-                      {item.value.toLocaleString()}
-                    </Text>
-                    <Text style={styles.statLabel}>{item.label}</Text>
-                  </View>
-                ))}
+              <View style={styles.card}>
+                <Text style={styles.statValue}>
+                  {stats.files.toLocaleString()}
+                </Text>
+                <Text style={styles.statLabel}>Files ready to search</Text>
+                <View style={styles.counts}>
+                  {KINDS.slice(1).map(k => {
+                    const total = k.exts.reduce(
+                      (sum, ext) => sum + (stats.types[ext] ?? 0),
+                      0,
+                    );
+                    return (
+                      <View key={k.label} style={styles.countBox}>
+                        <Text style={styles.countValue}>
+                          {total.toLocaleString()}
+                        </Text>
+                        <Text style={styles.statLabel}>{k.label}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
               </View>
               <View style={styles.card}>
                 <Text style={styles.file}>How it works</Text>
@@ -498,10 +510,32 @@ const styles = StyleSheet.create({
   },
   folder: {color: '#9ca3af', fontSize: 12, marginTop: 2},
   snippet: {color: '#374151', marginTop: 8, lineHeight: 20},
-  stats: {flexDirection: 'row', paddingVertical: 18},
-  stat: {flex: 1, alignItems: 'center'},
-  statValue: {fontSize: 26, fontWeight: 'bold', color: '#111827'},
-  statLabel: {color: '#6b7280', fontSize: 13, marginTop: 2},
+  statValue: {
+    fontSize: 30,
+    fontWeight: 'bold',
+    color: '#111827',
+    textAlign: 'center',
+  },
+  statLabel: {color: '#6b7280', fontSize: 13, textAlign: 'center'},
+  counts: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 14,
+  },
+  countBox: {
+    width: '23%',
+    backgroundColor: '#eef2ff',
+    borderRadius: 10,
+    paddingVertical: 8,
+  },
+  countValue: {
+    fontSize: 17,
+    fontWeight: 'bold',
+    color: '#4f46e5',
+    textAlign: 'center',
+  },
   tipRow: {flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14},
   tipNumber: {
     width: 24,

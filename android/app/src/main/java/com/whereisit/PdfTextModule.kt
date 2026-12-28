@@ -407,14 +407,22 @@ class PdfTextModule(private val context: ReactApplicationContext) :
   fun stats(promise: Promise) {
     thread {
       try {
-        val result = Arguments.createMap()
+        var files = 0
+        val counts = mutableMapOf<String, Int>()
         store.readableDatabase
-            .rawQuery("SELECT COUNT(DISTINCT file_name), COUNT(*) FROM pages", null)
+            .rawQuery("SELECT DISTINCT file_name FROM pages", null)
             .use { c ->
-              c.moveToFirst()
-              result.putInt("files", c.getInt(0))
-              result.putInt("sections", c.getInt(1))
+              while (c.moveToNext()) {
+                val ext = c.getString(0).substringAfterLast('.').lowercase()
+                counts[ext] = (counts[ext] ?: 0) + 1
+                files++
+              }
             }
+        val types = Arguments.createMap()
+        counts.forEach { (ext, count) -> types.putInt(ext, count) }
+        val result = Arguments.createMap()
+        result.putInt("files", files)
+        result.putMap("types", types)
         promise.resolve(result)
       } catch (e: Throwable) {
         promise.reject("DB_ERROR", "Could not load saved files", e)
