@@ -28,7 +28,8 @@ const KINDS = [
   {label: 'PPT', exts: ['pptx']},
   {label: 'Excel', exts: ['xlsx', 'csv']},
   {label: 'Text', exts: ['txt', 'md']},
-  {label: 'Code', exts: CODE},
+  {label: 'JSON', exts: ['json']},
+  {label: 'Code', exts: CODE.filter(e => e !== 'json')},
 ];
 
 const extOf = (name: string) => name.split('.').pop()!.toLowerCase();
@@ -40,6 +41,7 @@ const TAGS: Record<string, {label: string; color: string}> = {
   pptx: {label: 'PPT', color: '#ea580c'},
   xlsx: {label: 'XLS', color: '#16a34a'},
   csv: {label: 'CSV', color: '#16a34a'},
+  json: {label: 'JSON', color: '#ca8a04'},
   txt: {label: 'TXT', color: '#4b5563'},
   md: {label: 'MD', color: '#4b5563'},
 };
@@ -437,7 +439,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
   },
-  typeRow: {flexGrow: 0, marginTop: 10},
+  typeRow: {flexGrow: 0, flexShrink: 0, marginTop: 10},
   typeContent: {gap: 8, paddingHorizontal: 16},
   pill: {
     borderWidth: 1,
