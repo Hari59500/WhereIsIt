@@ -4,6 +4,7 @@ import {
   AppState,
   FlatList,
   NativeModules,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -12,24 +13,35 @@ import {
   View,
 } from 'react-native';
 
-type Page = {file_name: string; page: number; text: string};
 type Result = {file_name: string; page: number; snippet: string};
 
-// File type filter buttons, with the file ending each one shows
-const KINDS = [
-  {label: 'All', ext: ''},
-  {label: 'PDF', ext: '.pdf'},
-  {label: 'Word', ext: '.docx'},
-  {label: 'PPT', ext: '.pptx'},
-  {label: 'Text', ext: '.txt'},
+const CODE = [
+  'json', 'java', 'kt', 'js', 'jsx', 'ts', 'tsx',
+  'py', 'c', 'cpp', 'h', 'sql', 'html', 'css',
 ];
+
+// File type filter buttons, with the file endings each one shows
+const KINDS = [
+  {label: 'All', exts: [] as string[]},
+  {label: 'PDF', exts: ['pdf']},
+  {label: 'Word', exts: ['docx']},
+  {label: 'PPT', exts: ['pptx']},
+  {label: 'Excel', exts: ['xlsx', 'csv']},
+  {label: 'Text', exts: ['txt', 'md']},
+  {label: 'Code', exts: CODE},
+];
+
+const extOf = (name: string) => name.split('.').pop()!.toLowerCase();
 
 // Short label and colour for each file type
 const TAGS: Record<string, {label: string; color: string}> = {
   pdf: {label: 'PDF', color: '#dc2626'},
   docx: {label: 'DOC', color: '#2563eb'},
   pptx: {label: 'PPT', color: '#ea580c'},
+  xlsx: {label: 'XLS', color: '#16a34a'},
+  csv: {label: 'CSV', color: '#16a34a'},
   txt: {label: 'TXT', color: '#4b5563'},
+  md: {label: 'MD', color: '#4b5563'},
 };
 
 // Position of the word in the text, or -1
@@ -45,19 +57,21 @@ function findAt(text: string, q: string, whole: boolean) {
 export default function App() {
   const [query, setQuery] = useState('');
   const [searched, setSearched] = useState('');
-  const [pages, setPages] = useState<Page[]>([]);
+  const [stats, setStats] = useState({files: 0, sections: 0});
+  // Goes up after each scan, so the current search runs again
+  const [version, setVersion] = useState(0);
   const [wholeWord, setWholeWord] = useState(false);
   const [onePerFile, setOnePerFile] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('Tap Sync files and allow access');
 
-  const [kind, setKind] = useState('');
+  const [kind, setKind] = useState('All');
 
   const scanning = useRef(false);
 
-  const loadSaved = async () => {
-    const saved: Page[] = await NativeModules.PdfText.load();
-    setPages(saved);
+  const loadStats = async () => {
+    setStats(await NativeModules.PdfText.stats());
+    setVersion(v => v + 1);
   };
 
   const scan = async (askPermission: boolean) => {
@@ -84,7 +98,7 @@ export default function App() {
       const r = await NativeModules.PdfText.scan().finally(() =>
         clearInterval(timer),
       );
-      await loadSaved();
+      await loadStats();
       setMessage(
         r.added || r.failed
           ? `${r.added} new files read, ${r.failed} failed`
@@ -100,7 +114,7 @@ export default function App() {
 
   // Scan when the app opens, and when you return from the settings screen
   useEffect(() => {
-    loadSaved()
+    loadStats()
       .then(() => scan(true))
       .catch(() => setMessage('Could not load saved files'));
     const listener = AppState.addEventListener('change', state => {
@@ -120,51 +134,44 @@ export default function App() {
   const [results, setResults] = useState<Result[]>([]);
   const [searching, setSearching] = useState(false);
 
-  // Search in small batches so the screen and animation do not freeze
+  // SQLite does the search, using its full-text index
   useEffect(() => {
     let cancelled = false;
-    const found: Result[] = [];
-    let index = 0;
-    setResults([]);
-    setSearching(!!searched);
-
-    const step = () => {
-      if (cancelled || !searched) {
-        return;
-      }
-      const end = Math.min(index + 200, pages.length);
-      for (; index < end; index++) {
-        const p = pages[index];
-        const text = p.text.replace(/\s+/g, ' ');
-        const at = findAt(text, searched, wholeWord);
-        if (at >= 0) {
-          found.push({
-            file_name: p.file_name,
-            page: p.page,
-            snippet: text.slice(
-              Math.max(at - 60, 0),
-              at + searched.length + 60,
-            ),
-          });
+    if (!searched) {
+      setResults([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    NativeModules.PdfText.search(searched, wholeWord)
+      .then((found: Result[]) => {
+        if (!cancelled) {
+          setResults(
+            found.map(r => ({...r, snippet: r.snippet.replace(/\s+/g, ' ')})),
+          );
+          setSearching(false);
         }
-      }
-      if (index < pages.length) {
-        setTimeout(step, 0);
-      } else {
-        setResults(found);
-        setSearching(false);
-      }
-    };
-    setTimeout(step, 50);
-
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setResults([]);
+          setSearching(false);
+          setMessage('Search failed');
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [pages, searched, wholeWord]);
+  }, [searched, wholeWord, version]);
 
   // Keep only the chosen file type
   const shown = useMemo(
-    () => results.filter(r => r.file_name.toLowerCase().endsWith(kind)),
+    () => {
+      const exts = KINDS.find(k => k.label === kind)!.exts;
+      return exts.length
+        ? results.filter(r => exts.includes(extOf(r.file_name)))
+        : results;
+    },
     [results, kind],
   );
 
@@ -183,17 +190,13 @@ export default function App() {
     return [...byFile.values()];
   }, [shown, onePerFile]);
 
-  const fileCount = useMemo(
-    () => new Set(pages.map(p => p.file_name)).size,
-    [pages],
-  );
-
   const pageLabel = (file: string, list: number[]) => {
     // Page 0 means the file type has no page numbers
     if (list[0] === 0) {
-      return file.toLowerCase().endsWith('.docx') ? 'Word' : 'Text';
+      return extOf(file) === 'docx' ? 'Word' : 'File';
     }
-    const unit = file.toLowerCase().endsWith('.pptx') ? 'Slide' : 'Page';
+    const units: Record<string, string> = {pptx: 'Slide', xlsx: 'Sheet'};
+    const unit = units[extOf(file)] ?? 'Page';
     if (list.length === 1) {
       return `${unit} ${list[0]}`;
     }
@@ -272,18 +275,24 @@ export default function App() {
         ))}
       </View>
 
-      <View style={styles.ticks}>
+      {/* One row that slides sideways, so it never wraps */}
+      <ScrollView
+        horizontal
+        style={styles.typeRow}
+        contentContainerStyle={styles.typeContent}
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled">
         {KINDS.map(k => (
           <TouchableOpacity
             key={k.label}
-            style={[styles.pill, kind === k.ext && styles.pillOn]}
-            onPress={() => setKind(k.ext)}>
-            <Text style={[styles.tick, kind === k.ext && styles.tickOn]}>
+            style={[styles.pill, kind === k.label && styles.pillOn]}
+            onPress={() => setKind(k.label)}>
+            <Text style={[styles.tick, kind === k.label && styles.tickOn]}>
               {k.label}
             </Text>
           </TouchableOpacity>
         ))}
-      </View>
+      </ScrollView>
 
       {loading && <ActivityIndicator size="large" color="#4f46e5" />}
       {!!message && (
@@ -327,8 +336,8 @@ export default function App() {
             <View>
               <View style={[styles.card, styles.stats]}>
                 {[
-                  {value: fileCount, label: 'Files'},
-                  {value: pages.length, label: 'Sections indexed'},
+                  {value: stats.files, label: 'Files'},
+                  {value: stats.sections, label: 'Sections indexed'},
                 ].map(item => (
                   <View key={item.label} style={styles.stat}>
                     <Text style={styles.statValue}>
@@ -341,7 +350,7 @@ export default function App() {
               <View style={styles.card}>
                 <Text style={styles.file}>How it works</Text>
                 {[
-                  'Search PDF, Word, PowerPoint and text files',
+                  'Search documents, sheets, slides and code',
                   'See the file, page or slide where it appears',
                   'Tap a result to open the file',
                   'Everything stays on your phone',
@@ -358,7 +367,10 @@ export default function App() {
         renderItem={({item}) => {
           const parts = item.file_name.split('/');
           const name = parts.pop();
-          const tag = TAGS[item.file_name.split('.').pop()!.toLowerCase()];
+          const ext = extOf(item.file_name);
+          const tag =
+            TAGS[ext] ??
+            (CODE.includes(ext) ? {label: 'CODE', color: '#7c3aed'} : undefined);
           return (
             <TouchableOpacity
               style={styles.card}
@@ -393,7 +405,7 @@ const styles = StyleSheet.create({
   header: {
     backgroundColor: '#1e1b4b',
     padding: 20,
-    paddingTop: 52,
+    paddingTop: 46,
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
   },
@@ -411,14 +423,22 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#fff',
     borderRadius: 12,
-    padding: 12,
+    padding: 9,
     alignItems: 'center',
     elevation: 2,
   },
   chipText: {color: '#4f46e5', fontWeight: 'bold'},
   primary: {borderWidth: 1, borderColor: '#c7d2fe', elevation: 0},
   primaryText: {color: '#4f46e5'},
-  ticks: {flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12},
+  ticks: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8, 
+    paddingHorizontal: 16,
+    paddingTop: 12,
+  },
+  typeRow: {flexGrow: 0, marginTop: 10},
+  typeContent: {gap: 8, paddingHorizontal: 16},
   pill: {
     borderWidth: 1,
     borderColor: '#d1d5db',
